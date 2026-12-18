@@ -1,0 +1,39 @@
+stages: [validate, integration]
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+
+validate:workspace:
+  image: python:3.13.18-slim@sha256:76baad6037690d6e8c4397fbcaef17bca6f19eecef822b708fe8fa3417d30bb5
+  script:
+    - python -m unittest discover -s tests -v
+    - python -m compileall -q scripts
+
+# Native shell runner with rootless Docker and daemon-visible workspace paths.
+# No DinD privilege changes and no production secrets. Configure protected refs,
+# read-only component checkout and the already approved runtime runner separately.
+integration:installation:
+  tags: [runtime-rootless]
+  stage: integration
+  timeout: 45 minutes
+  script:
+    - test -n "$DOCKER_HOST" || { echo "A dedicated rootless stack daemon is required"; exit 1; }
+    - |
+      test "$(docker info --format '{{json .SecurityOptions}}' | python3 -c 'import json,sys; print("name=rootless" in json.load(sys.stdin))')" = True
+      suite_dir=$(mktemp -d "${CI_PROJECT_DIR:?}/.installation-${CI_JOB_ID:?}.XXXXXX")
+      trap 'rm -rf -- "$suite_dir"' EXIT
+      mkdir "$suite_dir/xarionix-deploy"
+      git archive --format=tar --output="$suite_dir/source.tar" HEAD
+      tar -xf "$suite_dir/source.tar" -C "$suite_dir/xarionix-deploy"
+      cd "$suite_dir/xarionix-deploy"
+      python3 -m scripts.ci_checkout
+      python3 -m scripts.ci_validate
+      python3 -m venv ../xarionix-core/.venv
+      ../xarionix-core/.venv/bin/python -m pip install -r ../xarionix-core/requirements-dev.lock
+      ../xarionix-core/.venv/bin/python -m pip install --no-deps -e ../xarionix-core
+      (cd ../xarionix-web && npm ci && npx playwright install chromium)
+      python3 -m scripts.ci_installation

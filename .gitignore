@@ -1,0 +1,10 @@
+.env
+/compose.yaml
+/.installation-*/
+secrets/
+state/
+backups/
+config/generated/
+__pycache__/
+.pytest_cache/
+reports/
